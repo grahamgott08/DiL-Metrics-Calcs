@@ -69,7 +69,6 @@ class Segment:
                 # Find the end of the front straight segment
                 self.end_times.append(numpy.max(time[numpy.where((dist < self.end))]))
 
-
 class Calculations:
     def __init__(self, data: dict, metrics: dict, lmc_metrics: dict, segments: list):
         """Initialize the Calculations class."""
@@ -80,6 +79,38 @@ class Calculations:
         self.sample_rate = None
         self.segment_indices = {} # Dict to store segment indices for varying sample rates
 
+    def saturation_balance_channels(self):
+        # Lateral saturation balance from TRD weighted axle saturations. Uses "AVL method" saturation calculation where
+        # individual tire saturation is weighted by its normal load. These channels are present for eLap and ride model.
+        if 'axleSatLat_front' in self.data and 'axleSatLat_rear' in self.data:
+            # We shouldn't have to worry about the axleSatLat channels having different rates, so not checking here. 
+            axleSatLat_front = numpy.array(self.data['axleSatLat_front']['data'])
+            axleSatLat_rear = numpy.array(self.data['axleSatLat_rear']['data'])
+            saturation_balance_trd = 100 * numpy.divide(axleSatLat_front, axleSatLat_rear, out=numpy.zeros_like(axleSatLat_front, dtype=float), where=axleSatLat_rear != 0)
+            
+            # Apply some limits to prevent blowing up plot scaling.
+            saturation_balance_trd = numpy.maximum(numpy.minimum(saturation_balance_trd, 150), 50)
+            self.data['lateral_sat_bal_trd_lmc'] = {'units': '%', 'rate': self.data['axleSatLat_front']['rate']}
+            self.data['lateral_sat_bal_trd_lmc']['data'] = saturation_balance_trd.tolist()
+
+            percent_understeer_trd = saturation_balance_trd - 100
+            self.data['pct_understeer_trd_lmc'] = {'units': '%', 'rate': self.data['axleSatLat_front']['rate']}
+            self.data['pct_understeer_trd_lmc']['data'] = percent_understeer_trd.tolist()
+
+        if 'avl_axle_sat_combined_front' in self.data and 'avl_axle_sat_combined_rear' in self.data:
+            avl_axle_sat_combined_front = numpy.array(self.data['avl_axle_sat_combined_front']['data'])
+            avl_axle_sat_combined_rear = numpy.array(self.data['avl_axle_sat_combined_rear']['data'])
+            saturation_balance_avl = 100 * numpy.divide(avl_axle_sat_combined_front, avl_axle_sat_combined_rear, 
+                                                        out=numpy.zeros_like(avl_axle_sat_combined_front, dtype=float), where=avl_axle_sat_combined_rear != 0)
+            
+            # Apply some limits to prevent blowing up plot scaling.
+            saturation_balance_avl = numpy.maximum(numpy.minimum(saturation_balance_avl, 150), 50)
+            self.data['combined_sat_bal_avl_lmc'] = {'units': '%', 'rate': self.data['avl_axle_sat_combined_front']['rate']}
+            self.data['combined_sat_bal_avl_lmc']['data'] = saturation_balance_avl.tolist()
+
+            percent_understeer_avl = saturation_balance_avl - 100
+            self.data['pct_understeer_avl_lmc'] = {'units': '%', 'rate': self.data['avl_axle_sat_combined_front']['rate']}
+            self.data['pct_understeer_avl_lmc']['data'] = percent_understeer_avl.tolist()
 
     def compute_basic_metrics(self):
         for c in self.data:

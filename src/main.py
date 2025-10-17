@@ -46,6 +46,9 @@ def process_dil_metrics(motec_output_file: str, sim_result_file: str):
     metrics = {}
     lmc_metrics = {}
     calcs = calculations.Calculations(motec_data['data'], metrics, lmc_metrics, segments)
+
+    # First add LMC channels so they're available for basic metrics
+    calcs.saturation_balance_channels()
     calcs.compute_basic_metrics()
 
     # Summary dict to match TRD format
