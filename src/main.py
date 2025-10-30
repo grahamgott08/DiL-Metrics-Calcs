@@ -49,7 +49,19 @@ def process_dil_metrics(motec_output_file: str, sim_result_file: str):
 
     # First add LMC channels so they're available for basic metrics
     calcs.saturation_balance_channels()
+    calcs.brake_bias_channels()
+    calcs.tire_slip_split_channels()
+    # calc.wheel_rate_channels()
+    # calc.tire_slip_power_channels()
+    # calc.stability_index_simple_channel()
     calcs.compute_basic_metrics()
+    # calc.compute_work_metrics()
+    # calc.compute_grip_metrics()
+    # calc.compute_impulse_metrics()
+    # calc.compute_psd_metrics()
+    # calc.compute_tire_slip_energy_metrics()
+    # calc.compute_sector_times()
+
 
     # Summary dict to match TRD format
     summary = {'lap_times': motec_data['header']['laps'][1:-1]}

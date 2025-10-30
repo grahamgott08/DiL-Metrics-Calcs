@@ -112,6 +112,48 @@ class Calculations:
             self.data['pct_understeer_avl_lmc'] = {'units': '%', 'rate': self.data['avl_axle_sat_combined_front']['rate']}
             self.data['pct_understeer_avl_lmc']['data'] = percent_understeer_avl.tolist()
 
+    def brake_bias_channels(self):
+        if 'brake_rotor_torque_lf' in self.data and 'brake_rotor_torque_rf' in self.data \
+            and 'brake_rotor_torque_lr' in self.data and 'brake_rotor_torque_rr' in self.data:
+
+            brake_rotor_torque_lf = numpy.array(self.data['brake_rotor_torque_lf']['data'])
+            brake_rotor_torque_rf = numpy.array(self.data['brake_rotor_torque_rf']['data'])
+            brake_rotor_torque_lr = numpy.array(self.data['brake_rotor_torque_lr']['data'])
+            brake_rotor_torque_rr = numpy.array(self.data['brake_rotor_torque_rr']['data'])
+
+            brake_torque_total = brake_rotor_torque_lf + brake_rotor_torque_rf + brake_rotor_torque_lr + brake_rotor_torque_rr
+
+            brake_torque_front = brake_rotor_torque_lf + brake_rotor_torque_rf
+            brake_torque_percent_front = 100 * numpy.divide(brake_torque_front, brake_torque_total, 
+                                                            out=numpy.zeros_like(brake_torque_front, dtype=float), 
+                                                            where=brake_torque_total!=0)
+
+            brake_torque_left = brake_rotor_torque_lf + brake_rotor_torque_lr
+            brake_torque_percent_left = 100 * numpy.divide(brake_torque_left, brake_torque_total, 
+                                                            out=numpy.zeros_like(brake_torque_left, dtype=float), 
+                                                            where=brake_torque_total!=0)
+
+            self.data['brake_torque_percent_front_lmc'] = {'units': '%', 'rate': self.data['brake_rotor_torque_lf']['rate']}
+            self.data['brake_torque_percent_front_lmc']['data'] = brake_torque_percent_front.tolist()
+
+            self.data['brake_torque_percent_left_lmc'] = {'units': '%', 'rate': self.data['brake_rotor_torque_lf']['rate']}
+            self.data['brake_torque_percent_left_lmc']['data'] = brake_torque_percent_left.tolist()
+
+    def tire_slip_split_channels(self):
+        if 'tire_slip_angle_relax_lf' in self.data and 'tire_slip_angle_relax_rf' in self.data:
+            tire_slip_angle_relax_lf = numpy.array(self.data['tire_slip_angle_relax_lf']['data'])
+            tire_slip_angle_relax_rf = numpy.array(self.data['tire_slip_angle_relax_rf']['data'])
+            tire_slip_split_front = tire_slip_angle_relax_lf - tire_slip_angle_relax_rf
+            self.data['tire_slip_angle_split_front_lmc'] = {'units': 'deg', 'rate': self.data['tire_slip_angle_relax_lf']['rate']}
+            self.data['tire_slip_angle_split_front_lmc']['data'] = tire_slip_split_front.tolist()
+
+        if 'tire_slip_angle_relax_lr' in self.data and 'tire_slip_angle_relax_rr' in self.data:
+            tire_slip_angle_relax_lr = numpy.array(self.data['tire_slip_angle_relax_lr']['data'])
+            tire_slip_angle_relax_rr = numpy.array(self.data['tire_slip_angle_relax_rr']['data'])
+            tire_slip_split_rear = tire_slip_angle_relax_lr - tire_slip_angle_relax_rr
+            self.data['tire_slip_angle_split_rear_lmc'] = {'units': 'deg', 'rate': self.data['tire_slip_angle_relax_lr']['rate']}
+            self.data['tire_slip_angle_split_rear_lmc']['data'] = tire_slip_split_rear.tolist()
+
     def compute_basic_metrics(self):
         for c in self.data:
             self.metrics[c] = {'max': {}, 'mean': {}, 'min': {}, 'stddev': {}}
