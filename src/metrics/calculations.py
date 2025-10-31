@@ -1,4 +1,14 @@
 import numpy
+import math
+
+corners = ['lf', 'rf', 'lr', 'rr']
+in2m = 0.0254
+lbf2N = 4.4482
+G = 32.174
+mph_2_ft_s = 5280 / 3600
+in2ft = 1 / 12
+deg2rad = math.pi / 180
+
 
 def find_lap_time_stamps(lap_times: list):
     # Start by finding the running time stamp for each lap start
@@ -76,7 +86,6 @@ class Calculations:
         self.metrics = metrics
         self.lmc_metrics = lmc_metrics
         self.segments = segments
-        self.sample_rate = None
         self.segment_indices = {} # Dict to store segment indices for varying sample rates
 
     def saturation_balance_channels(self):
@@ -154,6 +163,109 @@ class Calculations:
             self.data['tire_slip_angle_split_rear_lmc'] = {'units': 'deg', 'rate': self.data['tire_slip_angle_relax_lr']['rate']}
             self.data['tire_slip_angle_split_rear_lmc']['data'] = tire_slip_split_rear.tolist()
 
+    def wheel_rate_channels(self):
+        # Code is here, but no corner wheel rate channels are present in the simulator data as of 10/30/2025
+        # Next thing would be to use vehicle metadata from sim file to generate the motion ratio and effective spring rates to 
+        # transfer to the wheel center.
+        if 'inst_wheel_rate_bumpstop_and_spring_lf' in self.data and 'inst_wheel_rate_bumpstop_and_spring_rf' in self.data \
+            and 'inst_wheel_rate_bumpstop_and_spring_lr' in self.data and 'inst_wheel_rate_bumpstop_and_spring_rr' in self.data:
+
+            inst_wheel_rate_bumpstop_and_spring_lf = numpy.array(self.data['inst_wheel_rate_bumpstop_and_spring_lf']['data'])
+            inst_wheel_rate_bumpstop_and_spring_rf = numpy.array(self.data['inst_wheel_rate_bumpstop_and_spring_rf']['data'])
+            inst_wheel_rate_bumpstop_and_spring_lr = numpy.array(self.data['inst_wheel_rate_bumpstop_and_spring_lr']['data'])
+            inst_wheel_rate_bumpstop_and_spring_rr = numpy.array(self.data['inst_wheel_rate_bumpstop_and_spring_rr']['data'])
+
+            inst_wheel_rate_bumpstop_and_spring_front = inst_wheel_rate_bumpstop_and_spring_lf + inst_wheel_rate_bumpstop_and_spring_rf
+            inst_wheel_rate_bumpstop_and_spring_rear = inst_wheel_rate_bumpstop_and_spring_lr + inst_wheel_rate_bumpstop_and_spring_rr
+            inst_wheel_rate_bumpstop_and_spring_cross = inst_wheel_rate_bumpstop_and_spring_rf + inst_wheel_rate_bumpstop_and_spring_lr
+            inst_wheel_rate_bumpstop_and_spring_total = inst_wheel_rate_bumpstop_and_spring_front + inst_wheel_rate_bumpstop_and_spring_rear
+
+            self.data['inst_wheel_rate_bumpstop_and_spring_front_lmc'] = {'units': 'lbf/in', 'rate': self.data['inst_wheel_rate_bumpstop_and_spring_lf']['rate']}
+            self.data['inst_wheel_rate_bumpstop_and_spring_front_lmc']['data'] = inst_wheel_rate_bumpstop_and_spring_front.tolist()
+
+            self.data['inst_wheel_rate_bumpstop_and_spring_rear_lmc'] = {'units': 'lbf/in', 'rate': self.data['inst_wheel_rate_bumpstop_and_spring_lr']['rate']}
+            self.data['inst_wheel_rate_bumpstop_and_spring_rear_lmc']['data'] = inst_wheel_rate_bumpstop_and_spring_rear.tolist()
+
+            self.data['inst_wheel_rate_bumpstop_and_spring_cross_lmc'] = {'units': 'lbf/in', 'rate': self.data['inst_wheel_rate_bumpstop_and_spring_lr']['rate']}
+            self.data['inst_wheel_rate_bumpstop_and_spring_cross_lmc']['data'] = inst_wheel_rate_bumpstop_and_spring_cross.tolist()
+
+            self.data['inst_wheel_rate_bumpstop_and_spring_total_lmc'] = {'units': 'lbf/in', 'rate': self.data['inst_wheel_rate_bumpstop_and_spring_lf']['rate']}
+            self.data['inst_wheel_rate_bumpstop_and_spring_total_lmc']['data'] = inst_wheel_rate_bumpstop_and_spring_total.tolist()
+
+    def tire_slip_power_channels(self):
+        for corner in corners:
+            self.compute_tire_slip_power(corner)
+
+    def compute_tire_slip_power(self, corner: str):        
+        if 'tire_lateral_force_' + corner in self.data and 'tire_vel_sy_' + corner in self.data:
+            tire_lateral_force = lbf2N * numpy.array(self.data['tire_lateral_force_' + corner]['data'])
+            tire_vel_sy = in2m * numpy.array(self.data['tire_vel_sy_' + corner]['data'])
+            tire_lateral_slip_power = numpy.abs(tire_lateral_force * tire_vel_sy)
+            self.data['tire_lateral_slip_power_' + corner + '_lmc'] = {'units': 'W', 'rate': self.data['tire_lateral_force_' + corner]['rate']}
+            self.data['tire_lateral_slip_power_' + corner + '_lmc']['data'] = tire_lateral_slip_power.tolist()
+
+            # Nested if statement on purpose. Unlikely that we would get one set of channels and not the other, just preventing a crash
+            # if something is missing. 
+            if 'tire_longitudinal_force_' + corner in self.data and 'tire_vel_sx_' + corner in self.data:
+                tire_longitudinal_force = lbf2N * numpy.array(self.data['tire_longitudinal_force_' + corner]['data'])
+                tire_vel_sx = in2m * numpy.array(self.data['tire_vel_sx_' + corner]['data'])
+                tire_longitudinal_slip_power = numpy.abs(tire_longitudinal_force * tire_vel_sx)
+                self.data['tire_longitudinal_slip_power_' + corner + '_lmc'] = {'units': 'W', 'rate': self.data['tire_longitudinal_force_' + corner]['rate']}
+                self.data['tire_longitudinal_slip_power_' + corner + '_lmc']['data'] = tire_longitudinal_slip_power.tolist()
+
+                tire_total_slip_power = tire_lateral_slip_power + tire_longitudinal_slip_power
+                self.data['tire_total_slip_power_' + corner + '_lmc'] = {'units': 'W', 'rate': self.data['tire_longitudinal_force_' + corner]['rate']}
+                self.data['tire_total_slip_power_' + corner + '_lmc']['data'] = tire_total_slip_power.tolist()
+
+    def stability_index_simple_channel(self):
+        # Calculate simple stability index to overlay with simulator data
+        # DiL post-processing does not include full stability index calculation. Lacking derviatives of aero yaw moment and tire aligning moment.
+
+        # DiL does not output mass_sprung and mass_unsprung like eLap/RM. 
+        # Use constant 3740 for total weight for stability index calculation
+        total_vehicle_weight = 3740
+        
+        if 'chassis_vel_road' in self.data:
+            chassis_vel_road = numpy.array(self.data['chassis_vel_road']['data'])
+            chassis_vel_road_ft_s = mph_2_ft_s * chassis_vel_road
+
+            if 'wheel_center_x_position_lf' in self.data and 'wheel_center_x_position_rf' in self.data and \
+                'wheel_center_x_position_lr' in self.data and 'wheel_center_x_position_rr' in self.data:
+
+                wheel_center_x_position_lf = numpy.array(self.data['wheel_center_x_position_lf']['data'])
+                wheel_center_x_position_rf = numpy.array(self.data['wheel_center_x_position_rf']['data'])
+                wheel_center_x_position_lr = numpy.array(self.data['wheel_center_x_position_lr']['data'])
+                wheel_center_x_position_rr = numpy.array(self.data['wheel_center_x_position_rr']['data'])
+
+                wheelbase = in2ft * ((wheel_center_x_position_lr + wheel_center_x_position_rr) / 2 -
+                                        (wheel_center_x_position_lf + wheel_center_x_position_rf) / 2)
+
+                if 'tire_lateral_stiffness_lf' in self.data and 'tire_lateral_stiffness_rf' in self.data and \
+                    'tire_lateral_stiffness_lr' in self.data and 'tire_lateral_stiffness_rr' in self.data:
+
+                    tire_lateral_stiffness_lf = numpy.array(self.data['tire_lateral_stiffness_lf']['data'])
+                    tire_lateral_stiffness_rf = numpy.array(self.data['tire_lateral_stiffness_rf']['data'])
+                    tire_lateral_stiffness_lr = numpy.array(self.data['tire_lateral_stiffness_lr']['data'])
+                    tire_lateral_stiffness_rr = numpy.array(self.data['tire_lateral_stiffness_rr']['data'])
+
+                    tire_lateral_stiffness_front = tire_lateral_stiffness_lf + tire_lateral_stiffness_rf
+                    tire_lateral_stiffness_rear = tire_lateral_stiffness_lr + tire_lateral_stiffness_rr
+
+                    y_beta = (tire_lateral_stiffness_front + tire_lateral_stiffness_rear) / deg2rad
+                    
+                    if 'vehicle_position_cg_x' in self.data:
+                        vehicle_position_cg_x = numpy.array(self.data['vehicle_position_cg_x']['data'])
+                        a_cg = in2ft * (vehicle_position_cg_x - (wheel_center_x_position_lf + wheel_center_x_position_rf) / 2)
+                        b_cg = in2ft * ((wheel_center_x_position_lr + wheel_center_x_position_rr) / 2 - vehicle_position_cg_x)
+                        n_beta = (a_cg * tire_lateral_stiffness_front - b_cg * tire_lateral_stiffness_rear) / deg2rad
+                        n_r = (1 / numpy.maximum(chassis_vel_road_ft_s, 1)) * (a_cg ** 2 * tire_lateral_stiffness_front +
+                                                                                b_cg ** 2 * tire_lateral_stiffness_rear) / deg2rad
+                        
+                        stability_index_simple = -100 * (total_vehicle_weight / numpy.minimum(y_beta, -500) * n_beta + G / numpy.maximum(chassis_vel_road_ft_s, 1) * n_r) \
+                            / (total_vehicle_weight * wheelbase)
+                        self.data['stability_index_simple_lmc'] = {'units': '', 'rate': self.data['tire_lateral_stiffness_lf']['rate']}
+                        self.data['stability_index_simple_lmc']['data'] = stability_index_simple.tolist()
+
     def compute_basic_metrics(self):
         for c in self.data:
             self.metrics[c] = {'max': {}, 'mean': {}, 'min': {}, 'stddev': {}}
@@ -188,3 +300,77 @@ class Calculations:
                     self.metrics[c]['mean'][s].append(numpy.mean(data_array[i]))
                     self.metrics[c]['min'][s].append(numpy.min(data_array[i]))
                     self.metrics[c]['stddev'][s].append(numpy.std(data_array[i]))
+
+    def compute_integral_for_segments(self, signal, time, sample_rate):
+        metric = {}
+        rate_string = str(sample_rate)
+
+        for s in self.segment_indices[rate_string]:
+            metric[s] = []
+            for i in self.segment_indices[rate_string][s]:          
+                metric[s].append(numpy.trapezoid(signal[i], time[i]))
+            
+        return metric
+
+    def compute_work_metrics(self):
+        for corner in corners:
+            # Start by adding tire vertical power channel
+            # Checking for channel existence as this goes on
+            # Pull out time signal, used multiple places
+            if 'tire_squish_' + corner in self.data:
+                # Tire deflection velocity (m/s)
+                tire_squish = numpy.array(self.data['tire_squish_' + corner]['data'])
+                rate = self.data['tire_squish_' + corner]['rate']
+                time_step = 1 / rate
+                time_vector = numpy.arange(0, numpy.shape(tire_squish)[0] * time_step, time_step)
+                tire_squish_velocity = numpy.gradient(tire_squish * in2m, time_vector)
+
+                # Assuming the tire squish and tire vertical force channels are sampled at the same rate
+                if 'tire_vertical_force_' + corner in self.data:
+                    # Tire vertical power (W)
+                    tire_vertical_power = numpy.abs(numpy.array(self.data['tire_vertical_force_' + corner]['data']) * lbf2N * tire_squish_velocity)                        
+                    
+                    # Tire work for each segment via numerical integration (J)
+                    self.lmc_metrics['tire_vertical_work_' + corner] = self.compute_integral_for_segments(tire_vertical_power, time_vector, rate)
+
+            # Spring and damper work
+            if 'shock_vel_' + corner in self.data and 'shock_eyelet_force_' + corner in self.data:
+                shock_vel = in2m * numpy.array(self.data['shock_vel_' + corner]['data'])
+                shock_eyelet_force = lbf2N * numpy.array(self.data['shock_eyelet_force_' + corner]['data'])
+                rate = self.data['shock_vel_' + corner]['rate']
+                time_step = 1 / rate
+                time_vector = numpy.arange(0, numpy.shape(shock_vel)[0] * time_step, time_step)              
+
+                # Assuming velocity and eyelet force are sampled at the same rate
+                spring_and_damper_power = numpy.abs(shock_vel * shock_eyelet_force)
+                self.lmc_metrics['spring_and_damper_work_' + corner] = self.compute_integral_for_segments(spring_and_damper_power, time_vector, rate)
+
+                # Suspension work
+                # Motion ratio is not in the DiL data sets at present...leaving calculation in place
+                if 'shock_motion_ratio_' + corner in self.data:
+                    # Use motion ratio to find the vertical velocity of the wheel center (m/s)
+                    shock_motion_ratio = numpy.array(self.data['shock_motion_ratio_' + corner]['data'])
+                    
+                    # Assuming the shock velocity and motion ratio are sampled at the same rate
+                    wheel_center_velocity = in2m * numpy.array(self.data['shock_vel_' + corner]['data']) / shock_motion_ratio
+                    
+                    # Assuming the shock velocity and eyelet force are sampled at the same rate
+                    if 'shock_eyelet_force_' + corner in self.data:
+                        # Use motion ratio to translate eyelet force to wheel center
+                        suspension_force_at_wc = lbf2N * numpy.array(self.data['shock_eyelet_force_' + corner]['data']) / shock_motion_ratio
+
+                        suspension_power = numpy.abs(wheel_center_velocity * suspension_force_at_wc)
+
+                        # Suspension work for each segment via numerical integration (J)
+                        self.lmc_metrics['suspension_work_' + corner] = self.compute_integral_for_segments(suspension_power, time_vector, rate)
+
+                        if 'tire_vertical_work_' + corner in self.lmc_metrics:
+                            self.lmc_metrics['tire_to_suspension_work_ratio_' + corner] = {}
+                            for s in self.segments:
+                                self.lmc_metrics['tire_to_suspension_work_ratio_' + corner][s.label] = []
+                                idx = -1
+                                for m in self.lmc_metrics['tire_vertical_work_' + corner][s.label]:
+                                    idx += 1
+                                    self.lmc_metrics['tire_to_suspension_work_ratio_' + corner][s.label].append = m \
+                                    / self.lmc_metrics['suspension_work_' + corner][s.label][idx]
+                        

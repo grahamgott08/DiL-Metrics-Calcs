@@ -51,11 +51,11 @@ def process_dil_metrics(motec_output_file: str, sim_result_file: str):
     calcs.saturation_balance_channels()
     calcs.brake_bias_channels()
     calcs.tire_slip_split_channels()
-    # calc.wheel_rate_channels()
-    # calc.tire_slip_power_channels()
-    # calc.stability_index_simple_channel()
+    calcs.wheel_rate_channels()
+    calcs.tire_slip_power_channels()
+    calcs.stability_index_simple_channel()
     calcs.compute_basic_metrics()
-    # calc.compute_work_metrics()
+    calcs.compute_work_metrics()
     # calc.compute_grip_metrics()
     # calc.compute_impulse_metrics()
     # calc.compute_psd_metrics()
@@ -67,7 +67,7 @@ def process_dil_metrics(motec_output_file: str, sim_result_file: str):
     summary = {'lap_times': motec_data['header']['laps'][1:-1]}
 
     # Write the metrics file
-    metrics_output = {'channels': metrics, 'summary': summary, 'vehicle': sim_result['vehicle']}
+    metrics_output = {'channels': metrics, 'lmc_metrics': lmc_metrics, 'summary': summary, 'vehicle': sim_result['vehicle']}
     metrics_file = motec_output_file.replace('.ld', '_METRICS.json')
     with open(metrics_file, 'w') as f_obj:
         json.dump(metrics_output, f_obj)
