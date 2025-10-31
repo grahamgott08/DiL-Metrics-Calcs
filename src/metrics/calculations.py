@@ -313,6 +313,13 @@ class Calculations:
             
         return metric
 
+    def create_array_and_time_vector(self, channel):
+        rate = channel['rate']
+        time_step = 1 / rate
+        channel_array = numpy.array(channel['data'])
+        time_vector = numpy.arange(0, numpy.shape(channel_array)[0] * time_step, time_step)
+        return channel_array, time_vector
+
     def compute_work_metrics(self):
         for corner in corners:
             # Start by adding tire vertical power channel
@@ -320,10 +327,7 @@ class Calculations:
             # Pull out time signal, used multiple places
             if 'tire_squish_' + corner in self.data:
                 # Tire deflection velocity (m/s)
-                tire_squish = numpy.array(self.data['tire_squish_' + corner]['data'])
-                rate = self.data['tire_squish_' + corner]['rate']
-                time_step = 1 / rate
-                time_vector = numpy.arange(0, numpy.shape(tire_squish)[0] * time_step, time_step)
+                tire_squish, time_vector = self.create_array_and_time_vector(self.data['tire_squish_' + corner])
                 tire_squish_velocity = numpy.gradient(tire_squish * in2m, time_vector)
 
                 # Assuming the tire squish and tire vertical force channels are sampled at the same rate
@@ -332,19 +336,17 @@ class Calculations:
                     tire_vertical_power = numpy.abs(numpy.array(self.data['tire_vertical_force_' + corner]['data']) * lbf2N * tire_squish_velocity)                        
                     
                     # Tire work for each segment via numerical integration (J)
-                    self.lmc_metrics['tire_vertical_work_' + corner] = self.compute_integral_for_segments(tire_vertical_power, time_vector, rate)
+                    self.lmc_metrics['tire_vertical_work_' + corner] = self.compute_integral_for_segments(tire_vertical_power, time_vector, self.data['tire_squish_' + corner]['rate'])
 
             # Spring and damper work
             if 'shock_vel_' + corner in self.data and 'shock_eyelet_force_' + corner in self.data:
-                shock_vel = in2m * numpy.array(self.data['shock_vel_' + corner]['data'])
+                shock_vel, time_vector = self.create_array_and_time_vector(self.data['shock_vel_' + corner])
+                shock_vel *= in2m
                 shock_eyelet_force = lbf2N * numpy.array(self.data['shock_eyelet_force_' + corner]['data'])
-                rate = self.data['shock_vel_' + corner]['rate']
-                time_step = 1 / rate
-                time_vector = numpy.arange(0, numpy.shape(shock_vel)[0] * time_step, time_step)              
 
                 # Assuming velocity and eyelet force are sampled at the same rate
                 spring_and_damper_power = numpy.abs(shock_vel * shock_eyelet_force)
-                self.lmc_metrics['spring_and_damper_work_' + corner] = self.compute_integral_for_segments(spring_and_damper_power, time_vector, rate)
+                self.lmc_metrics['spring_and_damper_work_' + corner] = self.compute_integral_for_segments(spring_and_damper_power, time_vector, self.data['shock_vel_' + corner]['rate'])
 
                 # Suspension work
                 # Motion ratio is not in the DiL data sets at present...leaving calculation in place
@@ -359,11 +361,10 @@ class Calculations:
                     if 'shock_eyelet_force_' + corner in self.data:
                         # Use motion ratio to translate eyelet force to wheel center
                         suspension_force_at_wc = lbf2N * numpy.array(self.data['shock_eyelet_force_' + corner]['data']) / shock_motion_ratio
-
                         suspension_power = numpy.abs(wheel_center_velocity * suspension_force_at_wc)
 
                         # Suspension work for each segment via numerical integration (J)
-                        self.lmc_metrics['suspension_work_' + corner] = self.compute_integral_for_segments(suspension_power, time_vector, rate)
+                        self.lmc_metrics['suspension_work_' + corner] = self.compute_integral_for_segments(suspension_power, time_vector, self.data['shock_eyelet_force_' + corner]['rate'])
 
                         if 'tire_vertical_work_' + corner in self.lmc_metrics:
                             self.lmc_metrics['tire_to_suspension_work_ratio_' + corner] = {}
@@ -435,3 +436,41 @@ class Calculations:
                     total_average_fz = numpy.mean(-total_vertical_force[i]) # Sign flip because sim convention is negative Fz
                     total_grip = numpy.std(total_vertical_force_hpf[i])
                     self.lmc_metrics['normalized_grip_total'][s].append(100 * total_grip / total_average_fz) # Calculate as a percentage of average load
+
+    def compute_impulse_metrics(self):
+        if 'time' in self.data:
+            # Chassis rub block and bumpstop impulse
+            for corner in corners:
+                if 'chassis_rub_block_contact_force_' + corner in self.data:
+                    chassis_rub_block_contact_force, time_vector = self.create_array_and_time_vector(self.data['chassis_rub_block_contact_force_' + corner])
+                    self.lmc_metrics['chassis_rub_block_impulse_' + corner] = self.compute_integral_for_segments(chassis_rub_block_contact_force, time_vector, 
+                                                                                                                 self.data['chassis_rub_block_contact_force_' + corner]['rate'])
+                if 'bumpstop_force_' + corner in self.data:
+                    bumpstop_force, time_vector = self.create_array_and_time_vector(self.data['bumpstop_force_' + corner])                    
+                    self.lmc_metrics['bumpstop_impulse_' + corner] = self.compute_integral_for_segments(bumpstop_force, time_vector, 
+                                                                                                        self.data['bumpstop_force_' + corner]['rate'])
+
+            # Front clip rub block impulse
+            if 'front_clip_rub_block_contact_force_left' in self.data:
+                front_clip_rub_block_contact_force_left, time_vector = self.create_array_and_time_vector(self.data['front_clip_rub_block_contact_force_left'])                    
+                self.lmc_metrics['front_clip_rub_block_impulse_left'] = self.compute_integral_for_segments(front_clip_rub_block_contact_force_left, time_vector,
+                                                                                                           self.data['front_clip_rub_block_contact_force_left']['rate'])           
+
+            if 'front_clip_rub_block_contact_force_right' in self.data:
+                front_clip_rub_block_contact_force_right, time_vector = self.create_array_and_time_vector(self.data['front_clip_rub_block_contact_force_right'])                    
+                self.lmc_metrics['front_clip_rub_block_impulse_right'] = self.compute_integral_for_segments(front_clip_rub_block_contact_force_right, time_vector,
+                                                                                                            self.data['front_clip_rub_block_contact_force_right']['rate'])
+
+            # Splitter impulse
+            if 'splitter_force_left' in self.data:
+                splitter_force_left, time_vector = self.create_array_and_time_vector(self.data['splitter_force_left'])                    
+                self.lmc_metrics['splitter_impulse_left'] = self.compute_integral_for_segments(splitter_force_left, time_vector, self.data['splitter_force_left']['rate'])
+            if 'splitter_force_right' in self.data:
+                splitter_force_right, time_vector = self.create_array_and_time_vector(self.data['splitter_force_right'])                    
+                self.lmc_metrics['splitter_impulse_right'] = self.compute_integral_for_segments(splitter_force_right, time_vector, self.data['splitter_force_right']['rate'])
+            if 'splitter_force_outer_left' in self.data:
+                splitter_force_outer_left, time_vector = self.create_array_and_time_vector(self.data['splitter_force_outer_left'])                    
+                self.lmc_metrics['splitter_impulse_outer_left'] = self.compute_integral_for_segments(splitter_force_outer_left, time_vector, self.data['splitter_force_outer_left']['rate'])
+            if 'splitter_force_outer_right' in self.data:
+                splitter_force_outer_right, time_vector = self.create_array_and_time_vector(self.data['splitter_force_outer_right'])                    
+                self.lmc_metrics['splitter_impulse_outer_right'] = self.compute_integral_for_segments(splitter_force_outer_right, time_vector, self.data['splitter_force_outer_right']['rate'])

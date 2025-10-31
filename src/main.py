@@ -57,7 +57,7 @@ def process_dil_metrics(motec_output_file: str, sim_result_file: str):
     calcs.compute_basic_metrics()
     calcs.compute_work_metrics()
     calcs.compute_grip_metrics()
-    # calc.compute_impulse_metrics()
+    calcs.compute_impulse_metrics()
     # calc.compute_psd_metrics()
     # calc.compute_tire_slip_energy_metrics()
     # calc.compute_sector_times()
