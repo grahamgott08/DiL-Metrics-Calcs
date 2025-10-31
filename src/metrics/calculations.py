@@ -1,5 +1,6 @@
 import numpy
 import math
+from scipy import signal
 
 corners = ['lf', 'rf', 'lr', 'rr']
 in2m = 0.0254
@@ -374,3 +375,63 @@ class Calculations:
                                     self.lmc_metrics['tire_to_suspension_work_ratio_' + corner][s.label].append = m \
                                     / self.lmc_metrics['suspension_work_' + corner][s.label][idx]
                         
+    def compute_grip_metrics(self):
+        # Define high pass filter above 2 Hz to filter tire vertical loads
+        # Filter parameters
+        cutoff_freq = 2  # Hz
+        order = 4  # Filter order (higher = steeper rolloff)
+
+        # Design the filter
+        if 'tire_vertical_force_lf' in self.data and 'tire_vertical_force_rf' in self.data \
+            and 'tire_vertical_force_lr' in self.data and 'tire_vertical_force_rr' in self.data:
+
+            # Initialize a dict for the numpy arrays of tire vertical force
+            tire_vertical_force = {}
+
+            # Method 1: Using butter() - returns filter coefficients
+            b, a = signal.butter(order, cutoff_freq, btype='high', fs=self.data['tire_vertical_force_lf']['rate'])
+            rate_string = str(self.data['tire_vertical_force_lf']['rate'])
+
+            for corner in corners:
+                self.lmc_metrics['normalized_grip_' + corner] = {}
+                tire_vertical_force[corner] = numpy.array(self.data['tire_vertical_force_' + corner]['data'])
+                tire_vertical_force_hpf = signal.filtfilt(b, a, tire_vertical_force[corner])
+
+                for s in self.segment_indices[rate_string]:
+                    self.lmc_metrics['normalized_grip_' + corner][s] = []
+                    for i in self.segment_indices[rate_string][s]:         
+                        average_fz = numpy.mean(-tire_vertical_force[corner][i])
+                        basic_grip = numpy.std(tire_vertical_force_hpf[i])
+                        self.lmc_metrics['normalized_grip_' + corner][s].append(100 * basic_grip / average_fz) # Calculate as a percentage of average load
+
+            # Now do axle grips
+            front_axle_vertical_force = tire_vertical_force['lf'] + tire_vertical_force['rf']
+            front_axle_vertical_force_hpf = signal.filtfilt(b, a, front_axle_vertical_force)
+
+            rear_axle_vertical_force = tire_vertical_force['lr'] + tire_vertical_force['rr']
+            rear_axle_vertical_force_hpf = signal.filtfilt(b, a, rear_axle_vertical_force)
+
+            total_vertical_force = front_axle_vertical_force + rear_axle_vertical_force
+            total_vertical_force_hpf = signal.filtfilt(b, a, total_vertical_force)
+
+            self.lmc_metrics['normalized_grip_front_axle'] = {}
+            self.lmc_metrics['normalized_grip_rear_axle'] = {}
+            self.lmc_metrics['normalized_grip_total'] = {}
+
+            for s in self.segment_indices[rate_string]:
+                self.lmc_metrics['normalized_grip_front_axle'][s] = []
+                self.lmc_metrics['normalized_grip_rear_axle'][s] = []
+                self.lmc_metrics['normalized_grip_total'][s] = []
+
+                for i in self.segment_indices[rate_string][s]:
+                    front_axle_average_fz = numpy.mean(-front_axle_vertical_force[i]) # Sign flip because sim convention is negative Fz
+                    front_axle_grip = numpy.std(front_axle_vertical_force_hpf[i])
+                    self.lmc_metrics['normalized_grip_front_axle'][s].append(100 * front_axle_grip / front_axle_average_fz) # Calculate as a percentage of average load
+            
+                    rear_axle_average_fz = numpy.mean(-rear_axle_vertical_force[i]) # Sign flip because sim convention is negative Fz
+                    rear_axle_grip = numpy.std(rear_axle_vertical_force_hpf[i])
+                    self.lmc_metrics['normalized_grip_rear_axle'][s].append(100 * rear_axle_grip / rear_axle_average_fz) # Calculate as a percentage of average load
+
+                    total_average_fz = numpy.mean(-total_vertical_force[i]) # Sign flip because sim convention is negative Fz
+                    total_grip = numpy.std(total_vertical_force_hpf[i])
+                    self.lmc_metrics['normalized_grip_total'][s].append(100 * total_grip / total_average_fz) # Calculate as a percentage of average load
