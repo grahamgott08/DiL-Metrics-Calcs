@@ -1,6 +1,6 @@
 import numpy
 import math
-from scipy import signal
+from scipy import signal, fft
 
 corners = ['lf', 'rf', 'lr', 'rr']
 in2m = 0.0254
@@ -474,3 +474,152 @@ class Calculations:
             if 'splitter_force_outer_right' in self.data:
                 splitter_force_outer_right, time_vector = self.create_array_and_time_vector(self.data['splitter_force_outer_right'])                    
                 self.lmc_metrics['splitter_impulse_outer_right'] = self.compute_integral_for_segments(splitter_force_outer_right, time_vector, self.data['splitter_force_outer_right']['rate'])
+
+    def compute_psd_statistics(self, channel):
+        # Samples per PSD segment. Want ~5 seconds of data per segment with will give freqency resolution of 0.2 Hz.
+        # This is at the higher end of recommended values. Higher numbers of samples gives better low frequency resolution. Lower
+        # numbers of samples provide better noise averaging for higher frequency analysis.
+        # Want this to be a power of two (or products of small primes) for computational efficiency. So 512 for 100 Hz sample rate, 1024 for 200 Hz.
+        # scipy fft next_fast_len returns the next value that's a product of small primes (2, 3, 5, 7)...actually yields 500 for 100 Hz rate
+        nperseg = fft.next_fast_len(5 * channel['rate'].astype(numpy.int32))
+
+        # Rule of thumb is that there should be 5-10 segments minimum for good statistics from a measurement.
+        # Claude has code to determine this, but using a recommended 50% overlap to compute the Welch spectrum means we're automatically 
+        # creating more segments. A ~20 second short track lap would be 4 segments without overlap, but 50% overlap makes it 7 segments
+
+        # Check to see if lap_count is in data. If so, pull out the data from the timed lap
+        is_timed_lap = numpy.ones(numpy.shape(numpy.array(self.data['time'])[:, 0]), dtype=numpy.bool)
+        if 'lap_count' in self.data:
+            is_timed_lap = numpy.array(self.data['lap_count'])[:, 0] == self.timed_lap
+        timed_lap_data = channel[is_timed_lap]
+
+        # Setting nfft to 2x points per segment to introduce zero padding for spectral smoothness. Power is conserved regardless of nfft.
+
+        # Hann window is used to balance leakage control vs. frequency resolution. Standard choice for vehicle applications (ISO 2631 standard)
+
+        # Density scaling to preserve units (pitch velocity PSD would be (deg/s)^2/Hz). Normalizes the power by frequency bin width, and allows integration to get total power.
+
+        f, psd = signal.welch(
+                timed_lap_data,
+                fs=self.sample_rate,
+                window='hann',
+                nperseg=nperseg,
+                noverlap=nperseg/2,  # 50% overlap
+                scaling='density',
+                nfft=2*nperseg
+            )
+        
+        peak_index = numpy.argmax(psd)
+        peak_power_frequency = f[peak_index]
+        peak_power = psd[peak_index]
+        total_power = numpy.trapezoid(psd, f)
+
+        # We could also do some power calculation across frequency bands. Square root of power yields RMS average velocity over that band.
+
+        return peak_power, peak_power_frequency, total_power
+
+    def compute_psd_metrics(self):
+        # Set up filter to high pass chassis IMU signals. Take the shape of the racetrack out of the velocities.
+        # Not a huge difference on chassis heave velocity, but significant for roll/pitch
+        # Define high pass filter above 2 Hz to filter tire vertical loads
+        # Filter parameters
+        cutoff_freq = 2  # Hz
+        order = 4  # Filter order (higher = steeper rolloff)
+
+        # Design the filter
+        if not self.sample_rate is None:
+            # Method 1: Using butter() - returns filter coefficients
+            b, a = signal.butter(order, cutoff_freq, btype='high', fs=self.sample_rate)
+
+
+            # Body heave PSD
+            if 'chassis_vertical_vel_gnd' in self.data:
+                # Convert heave units to in/s to get PSD magnitude more in line with roll and pitch.
+                chassis_vertical_vel_gnd_hpf = 12 * signal.filtfilt(b, a, numpy.array(self.data['chassis_vertical_vel_gnd'])[:, 0])
+                peak_power, peak_power_frequency, total_power = self.compute_psd_statistics(chassis_vertical_vel_gnd_hpf)
+                self.lmc_metrics['chassis_vertical_vel_gnd_psd_stats'] = {
+                    "peak_power": peak_power,
+                    "peak_power_frequency": peak_power_frequency,
+                    "total_power": total_power
+                }
+
+                # Add lmc metric for trd aggregation pass through
+                self.data['chassis_vertical_vel_gnd_psd_stats_peak_power'] = (peak_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_vertical_vel_gnd_psd_stats_peak_power'] = ''
+                self.data['chassis_vertical_vel_gnd_psd_stats_peak_power_frequency'] = (peak_power_frequency * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_vertical_vel_gnd_psd_stats_peak_power_frequency'] = 'Hz'
+                self.data['chassis_vertical_vel_gnd_psd_stats_total_power'] = (total_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_vertical_vel_gnd_psd_stats_total_power'] = ''
+
+            # Body pitch PSD
+            if 'chassis_pitch_angvel_imu' in self.data:
+                chassis_pitch_angvel_imu_hpf = signal.filtfilt(b, a, numpy.array(self.data['chassis_pitch_angvel_imu'])[:, 0])               
+                peak_power, peak_power_frequency, total_power = self.compute_psd_statistics(chassis_pitch_angvel_imu_hpf)
+                self.lmc_metrics['chassis_pitch_angvel_imu_psd_stats'] = {
+                    "peak_power": peak_power,
+                    "peak_power_frequency": peak_power_frequency,
+                    "total_power": total_power
+                }
+
+                # Add lmc metric for trd aggregation pass through
+                self.data['chassis_pitch_angvel_imu_psd_stats_peak_power'] = (peak_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_pitch_angvel_imu_psd_stats_peak_power'] = ''
+                self.data['chassis_pitch_angvel_imu_psd_stats_peak_power_frequency'] = (peak_power_frequency * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_pitch_angvel_imu_psd_stats_peak_power_frequency'] = 'Hz'
+                self.data['chassis_pitch_angvel_imu_psd_stats_total_power'] = (total_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_pitch_angvel_imu_psd_stats_total_power'] = ''
+
+            # Body roll PSD
+            if 'chassis_roll_angvel_imu' in self.data:
+                chassis_roll_angvel_imu_hpf = signal.filtfilt(b, a, numpy.array(self.data['chassis_roll_angvel_imu'])[:, 0])               
+                peak_power, peak_power_frequency, total_power = self.compute_psd_statistics(chassis_roll_angvel_imu_hpf)
+                self.lmc_metrics['chassis_roll_angvel_imu_psd_stats'] = {
+                    "peak_power": peak_power,
+                    "peak_power_frequency": peak_power_frequency,
+                    "total_power": total_power
+                }
+
+                # Add lmc metric for trd aggregation pass through
+                self.data['chassis_roll_angvel_imu_psd_stats_peak_power'] = (peak_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_roll_angvel_imu_psd_stats_peak_power'] = ''
+                self.data['chassis_roll_angvel_imu_psd_stats_peak_power_frequency'] = (peak_power_frequency * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_roll_angvel_imu_psd_stats_peak_power_frequency'] = 'Hz'
+                self.data['chassis_roll_angvel_imu_psd_stats_total_power'] = (total_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['chassis_roll_angvel_imu_psd_stats_total_power'] = ''
+
+            # Splitter height PSD
+            # Do a high pass filter on the splitter/rear aero heights to be consistent with 8-post processing. 
+            # 8-post data shows peak power at 0.2 Hz if no filtering is performed.
+            b_1hz, a_1hz = signal.butter(order, 1, btype='high', fs=self.sample_rate)
+            if 'aero_splitter_height' in self.data:
+                aero_splitter_height_hpf = signal.filtfilt(b_1hz, a_1hz, numpy.array(self.data['aero_splitter_height'])[:, 0]) 
+                peak_power, peak_power_frequency, total_power = self.compute_psd_statistics(aero_splitter_height_hpf)
+                self.lmc_metrics['aero_splitter_height_psd_stats'] = {
+                    "peak_power": peak_power,
+                    "peak_power_frequency": peak_power_frequency,
+                    "total_power": total_power
+                }
+
+                self.data['aero_splitter_height_psd_stats_peak_power'] = (peak_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['aero_splitter_height_psd_stats_peak_power'] = ''
+                self.data['aero_splitter_height_psd_stats_peak_power_frequency'] = (peak_power_frequency * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['aero_splitter_height_psd_stats_peak_power_frequency'] = 'Hz'
+                self.data['aero_splitter_height_psd_stats_total_power'] = (total_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['aero_splitter_height_psd_stats_total_power'] = ''
+
+            # Rear aero height PSD
+            if 'aero_rideheight_rear' in self.data:
+                aero_rideheight_rear_hpf = signal.filtfilt(b_1hz, a_1hz, numpy.array(self.data['aero_rideheight_rear'])[:, 0])               
+                peak_power, peak_power_frequency, total_power = self.compute_psd_statistics(aero_rideheight_rear_hpf)
+                self.lmc_metrics['aero_rideheight_rear_psd_stats'] = {
+                    "peak_power": peak_power,
+                    "peak_power_frequency": peak_power_frequency,
+                    "total_power": total_power
+                }
+
+                self.data['aero_rideheight_rear_psd_stats_peak_power'] = (peak_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['aero_rideheight_rear_psd_stats_peak_power'] = ''
+                self.data['aero_rideheight_rear_psd_stats_peak_power_frequency'] = (peak_power_frequency * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['aero_rideheight_rear_psd_stats_peak_power_frequency'] = 'Hz'
+                self.data['aero_rideheight_rear_psd_stats_total_power'] = (total_power * numpy.ones(self.data_length)).reshape(-1, 1).tolist() # create empty list of proper length of data for lmc trd passthrough
+                self.units['aero_rideheight_rear_psd_stats_total_power'] = ''
